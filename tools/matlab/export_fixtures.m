@@ -1,12 +1,15 @@
-function export_fixtures(matlab_repo)
-% export_fixtures - write tests/fixtures/core.mat and tests/fixtures/replay.mat from the
-% MATLAB toolkit: for each ported function, a cell array of cases, each holding the inputs and
-% outputs in the fields in1, in2, ... and out1, out2, .... A function that draws random numbers
-% runs on the replay stream (replay_start), and its cases also hold the seed and the number of
-% uniforms used.
+function export_fixtures(matlab_repo, only)
+% export_fixtures - write the test cases of tests/fixtures from the MATLAB toolkit: core.mat,
+% replay.mat and models.mat, and <tutorial>.mat from each file cases_<tutorial>.m in this
+% folder, for the helpers of that tutorial. For each ported function the file holds a cell
+% array of cases, each holding the inputs and outputs in the fields in1, in2, ... and out1,
+% out2, .... A function that draws random numbers runs on the replay stream (replay_start),
+% and its cases also hold the seed and the number of uniforms used.
 %
-%   export_fixtures                 % the MATLAB toolkit in ../statespace-toolkit
+%   export_fixtures                       % the MATLAB toolkit in ../statespace-toolkit
 %   export_fixtures(matlab_repo)
+%   export_fixtures(matlab_repo, only)    % only the files named in the cell array only, such
+%                                         % as {'uc_specification'}; '' for the default repo
 %
 % Usage, from the root of this repository:
 %   matlab -batch "addpath('tools/matlab'); export_fixtures"
@@ -14,7 +17,7 @@ function export_fixtures(matlab_repo)
 
 here = fileparts(mfilename('fullpath'));
 root = fileparts(fileparts(here));
-if nargin < 1
+if nargin < 1 || isempty(matlab_repo)
     matlab_repo = fullfile(fileparts(root), 'statespace-toolkit');
 end
 [s1, sha] = system(sprintf('git -C "%s" rev-parse HEAD', matlab_repo));
@@ -26,12 +29,22 @@ addpath(here);
 
 meta = struct('matlab_commit', strtrim(sha), 'matlab_release', version('-release'), ...
     'exported', char(datetime('now', 'Format', 'yyyy-MM-dd')));
-groups = {'core', @core_cases; 'replay', @replay_cases};
+groups = {'core', @core_cases; 'replay', @replay_cases; 'models', @models_cases};
+d = dir(fullfile(here, 'cases_*.m'));
+for i = 1:numel(d)
+    fn = d(i).name(1:end-2);
+    groups(end+1, :) = {fn(7:end), @() feval(fn, matlab_repo)}; %#ok<AGROW>
+end
+if nargin >= 2
+    unknown = setdiff(only, groups(:, 1));
+    assert(isempty(unknown), 'no group %s', strjoin(unknown, ', '));
+    groups = groups(ismember(groups(:, 1), only), :);
+end
 for g = 1:size(groups, 1)
     fx = groups{g, 2}();
     fx.meta = meta;
     save(fullfile(root, 'tests', 'fixtures', [groups{g, 1} '.mat']), '-struct', 'fx', '-v7');
-    fprintf('%-10s %d functions\n', groups{g, 1}, numel(fieldnames(fx)) - 1);
+    fprintf('%-18s %d functions\n', groups{g, 1}, numel(fieldnames(fx)) - 1);
 end
 end
 
@@ -219,6 +232,94 @@ function [alpha, accept, ntry] = armh_sv(alpha, s2, muh, phih, omegah2, c_reject
     'ForceAccept', force, 'Start', start);
 end
 
+function fx = models_cases()
+% short chains of the complete samplers, each option at least once
+    % the unobserved components model: its specifications, priors, thinning and forecasts
+rng(12, 'twister');
+T = 40;
+y = 2 + cumsum(.2*randn(T, 1)) + randn(T, 1);
+pr = struct('gap', struct('nu', 4, 'S', 3), 'tau1', struct('a0', 1, 'b0', 0));
+fx.uc = {replay_case(301, @ssm.models.uc, {y}, 1, struct('nsim', 4, 'burnin', 3, 'horizon', 3, 'thin', 2)), ...
+    replay_case(302, @ssm.models.uc, {y}, 1, struct('gap', 'const', 'trend', 'const', 'nsim', 4, ...
+        'burnin', 3, 'horizon', 2, 'quantiles', [.1 .5 .9])), ...
+    replay_case(303, @ssm.models.uc, {y}, 1, struct('gap', 'ar1', 'trend', 'const', 'ma', true, ...
+        'nsim', 5, 'burnin', 3, 'horizon', 4)), ...
+    replay_case(304, @ssm.models.uc, {y}, 1, struct('gap', 'rw', 'trend', 'const', 'nsim', 3, ...
+        'burnin', 2, 'horizon', 0)), ...
+    replay_case(305, @ssm.models.uc, {y}, 1, struct('gap', 'const', 'trend', 'rw', 'prior', pr, ...
+        'nsim', 4, 'burnin', 2, 'horizon', 2, 'quantiles', [])), ...
+    replay_case(306, @ssm.models.uc, {y}, 1, struct('gap', 'ar1', 'trend', 'rw', 'ma', true, ...
+        'nsim', 4, 'burnin', 3, 'horizon', 1)), ...
+    replay_case(307, @ssm.models.uc, {y}, 1, struct('gap', 'rw', 'trend', 'rw', ...
+        'prior', struct('tau1', struct('V1b', 4)), 'nsim', 3, 'burnin', 2, 'horizon', 2)), ...
+    replay_case(308, @ssm.models.uc, {y}, 1, struct('gap', 'ar1', 'trend', 'ar1', 'nsim', 3, ...
+        'burnin', 2, 'horizon', 2)), ...
+    replay_case(309, @ssm.models.uc, {y}, 1, struct('gap', 'rw', 'trend', 'rw', 'ma', true, ...
+        'prior', struct('tau1', struct('V1a', 1, 'V1b', 0)), 'nsim', 3, 'burnin', 2, 'horizon', 2))};
+res = ssm.models.uc(y, 'gap', 'ar1', 'trend', 'rw', 'ma', true, 'nsim', 6, 'burnin', 2, 'horizon', 0);
+fx.uc_forecast = {replay_case(311, @ssm.models.uc_forecast, {res, 3}, 1), ...
+    replay_case(312, @ssm.models.uc_forecast, {res, 1}, 1)};
+
+    % the stochastic volatility model: the two log-volatilities, the three error models,
+    % Student-t tails, no mean, priors and thinning
+rng(13, 'twister');
+T = 50;
+h = zeros(T, 1);
+for t = 2:T, h(t) = .9*h(t-1) + .3*randn; end
+u = exp(h/2).*randn(T, 1);
+ys = .5 + u + .4*[0; u(1:end-1)];
+fx.sv = {replay_case(321, @ssm.models.sv, {ys}, 1, struct('nsim', 4, 'burnin', 3, 'thin', 2)), ...
+    replay_case(322, @ssm.models.sv, {ys}, 1, struct('vol', 'rw', 'nsim', 4, 'burnin', 3)), ...
+    replay_case(323, @ssm.models.sv, {ys}, 1, struct('errors', 'ma', 'dist', 't', 'nsim', 4, 'burnin', 3)), ...
+    replay_case(324, @ssm.models.sv, {ys - .5}, 1, struct('errors', 'arma', 'mean', false, ...
+        'prior', struct('Vpsi', .5, 'Sh', .1), 'nsim', 4, 'burnin', 3)), ...
+    replay_case(325, @ssm.models.sv, {ys}, 1, struct('vol', 'rw', 'errors', 'arma', 'dist', 't', ...
+        'nsim', 4, 'burnin', 2, 'thin', 1))};
+xs = linspace(-4, 5, 7);
+fx.sv_forecast = {replay_case(331, @sv_forecast_grid, {sv_res(ys, {}), xs}, 6), ...
+    replay_case(332, @sv_forecast_grid, {sv_res(ys, {'vol', 'rw', 'errors', 'arma', 'dist', 't'}), xs}, 6), ...
+    replay_case(333, @sv_forecast_grid, {sv_res(ys - .5, {'errors', 'ma', 'mean', false}), xs}, 6)};
+
+    % the TVP-MIDAS regression: two predictors, a row to nowcast or none, constant
+    % coefficients, weights or variance, a prior per predictor, step tuning, and a tight
+    % prior on the weights, under which the restriction term of the variances' target is large
+rng(14, 'twister');
+n = 30;  J = 2;  kt = 5;
+yq = 1 + .5*randn(n, 1);
+Xq = [ones(n + 1, 1) [0; yq]];
+W = cell(1, J);  A = cell(1, J);
+for j = 1:J
+    W{j} = randn(n + 1, kt);
+    A{j} = [ones(n + 1, 1) .2*randn(n + 1, kt - 1)];
+end
+yq = yq + .8*W{1}(1:n, 1) - .5*W{2}(1:n, 2);
+W1 = cellfun(@(w) w(1:n, :), W, 'UniformOutput', false);
+A1 = cellfun(@(a) a(1:n, :), A, 'UniformOutput', false);
+prm = struct('xi2', [10 .001; 6 .002], 'Vb', 5);
+fx.tvp_midas = {replay_case(341, @ssm.models.tvp_midas, {yq, Xq, W, A}, 1, struct('nsim', 3, 'burnin', 2, 'thin', 1)), ...
+    replay_case(342, @ssm.models.tvp_midas, {yq, Xq(1:n, :), W1, A1}, 1, struct('nsim', 3, 'burnin', 2)), ...
+    replay_case(343, @ssm.models.tvp_midas, {yq, Xq, W, A}, 1, struct('tvtheta', false, 'nsim', 3, ...
+        'burnin', 2, 'quantiles', [.25 .75])), ...
+    replay_case(344, @ssm.models.tvp_midas, {yq, Xq, W, A}, 1, struct('tvb', false, 'sv', false, ...
+        'prior', prm, 'nsim', 3, 'burnin', 2)), ...
+    replay_case(345, @ssm.models.tvp_midas, {yq, Xq, W, A}, 1, struct('nsim', 2, 'burnin', 201)), ...
+    replay_case(346, @ssm.models.tvp_midas, {yq, Xq, W(1), A(1)}, 1, struct('tvb', false, ...
+        'tvtheta', false, 'nsim', 3, 'burnin', 2, 'thin', 2)), ...
+    replay_case(347, @ssm.models.tvp_midas, {yq, Xq, W, A}, 1, struct('prior', struct('Vtheta', .01), ...
+        'nsim', 3, 'burnin', 30))};
+end
+
+function res = sv_res(y, o)
+% a short run of ssm.models.sv, the input of the cases of ssm.models.sv_forecast
+res = ssm.models.sv(y, o{:}, 'nsim', 6, 'burnin', 2);
+end
+
+function [m, h, nu, v, lp, cp] = sv_forecast_grid(res, x)
+% ssm.models.sv_forecast, with its log density and distribution function evaluated at x
+f = ssm.models.sv_forecast(res);
+m = f.m; h = f.h; nu = f.nu; v = f.v; lp = f.logpdf(x); cp = f.cdf(x);
+end
+
 function fx = replay_cases()
 % the functions of replay/ that the ported functions use, called by name so that the replay
 % versions answer
@@ -237,39 +338,4 @@ end
 function c = with_K(c, K)
 % a case of ssm.restrict, with the precision whose factor is its second input
 c.K = K;
-end
-
-%% ---- helpers ----
-
-function c = run_case(fn, in, nout, opts)
-% the outputs of fn(in{:}, name-value options), with the built-in random numbers
-if nargin < 4, opts = struct(); end
-nv = reshape([fieldnames(opts)'; struct2cell(opts)'], 1, []);
-out = cell(1, nout);
-[out{:}] = fn(in{:}, nv{:});
-c = pack(in, out);
-c.opts = opts;
-end
-
-function c = replay_case(seed, fn, in, nout, opts)
-% the outputs of fn(in{:}, name-value options) on the replay stream of the seed
-if nargin < 5, opts = struct(); end
-nv = reshape([fieldnames(opts)'; struct2cell(opts)'], 1, []);
-replay_start(seed);
-cleanup = onCleanup(@() replay_stop());
-out = cell(1, nout);
-[out{:}] = fn(in{:}, nv{:});
-c = pack(in, out);
-c.opts = opts;
-c.seed = seed;
-c.count = replay_stop();
-end
-
-function c = pack(in, out)
-% one field per input and output, in1, in2, ... and out1, out2, ..., which loadmat
-% reads back without the ambiguities of a cell array
-c.nin = numel(in);
-c.nout = numel(out);
-for i = 1:numel(in), c.(sprintf('in%d', i)) = in{i}; end
-for i = 1:numel(out), c.(sprintf('out%d', i)) = out{i}; end
 end

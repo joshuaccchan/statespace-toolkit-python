@@ -39,9 +39,9 @@ def dense(x):
     return np.asarray(x, dtype=float)
 
 
-def close(py, ml, tol=TOL):
+def close(py, ml, tol=TOL, floor=1e-14):
     """Assert that a result equals its MATLAB twin entry by entry: within tol of the entry
-    itself plus 1e-14 of the largest entry, which leaves room for rounding in entries near
+    itself plus floor of the largest entry, which leaves room for rounding in entries near
     zero. NaN and infinite entries must match. Shapes may differ only by singleton
     dimensions, which loadmat squeezes."""
     a, b = dense(py), dense(ml)
@@ -52,7 +52,7 @@ def close(py, ml, tol=TOL):
     assert np.array_equal(a[np.isinf(b)], b[np.isinf(b)]), 'infinite entries differ'
     if fin.any():
         scale = max(1.0, np.max(np.abs(b[fin])))
-        bound = tol * np.abs(b[fin]) + 1e-14 * scale
+        bound = tol * np.abs(b[fin]) + floor * scale
         worst = np.max(np.abs(a[fin] - b[fin]) / bound)
         assert worst <= 1, f'a difference is {worst:.3g} times the bound of tol = {tol:g}'
 

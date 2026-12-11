@@ -6,12 +6,17 @@ Each function here is the Python twin of a function of
 ## How a Function Is Checked
 
 `tools/matlab/export_fixtures.m` runs each MATLAB function on a set of cases and saves the inputs
-and outputs in `tests/fixtures/core.mat`, with the MATLAB commit. A function that draws random
+and outputs in `tests/fixtures/core.mat`, and those of the model functions in `models.mat`,
+with the MATLAB commit. A function that draws random
 numbers runs on the replay stream: `ssm.Replay(seed)` in Python and `replay_start(seed)` in MATLAB
 give the same uniforms and turn them into normal and gamma draws by their inverse distribution
 functions. Each Python output must equal MATLAB's within 1e-10 of the entry plus 1e-14 of the
 largest entry, and a function that draws must use as many uniforms. Measured, the outputs agree
-within 7.2e-14 of the largest entry, and matrices built without arithmetic are identical.
+within 7.2e-14 of the largest entry, and matrices built without arithmetic are identical. The
+model functions run short chains on the replay stream and agree within 1.3e-13 of the largest
+entry. `ssm.models.tvp_midas` agrees within 1.2e-12: its weights near zero come out of
+`ssm.restrict` as differences of nearly equal numbers, and their test allows 1e-12 of the
+largest entry.
 
 Checks without MATLAB compare `ssm.simulate_states` with dense algebra and 20,000 draws, the
 factor of the precision samplers with the dense Cholesky factor, `ssm.intlike` with the Kalman
@@ -22,10 +27,21 @@ psi on a grid. One update of `ssm.armh` or `ssm.nu_studentt`, applied to exact d
 target, must leave their distribution unchanged. `ssm.tnormrnd` and the KSC samplers must give
 finite draws far in the tails.
 
+`tools/joint_test.py` runs the joint distribution test of Geweke (2004) on the samplers of
+`ssm.models`, outside the test suite. It compares the means of functions of the parameters and
+states drawn from the prior with their means along a chain that alternates a sweep of the
+sampler with a draw of the data. Of 18 configurations of the three samplers, on 20 periods with
+100,000 to 400,000 sweeps, 16 give |z| below 3.3 for every function. The Python draws equal
+MATLAB's, so the test covers the MATLAB samplers as well.
+
 Of 38 one-line changes to the functions and to their factor, most by 1e-9, the tests catch 34.
 Three of the four they miss change terms too small to move the output beyond the tolerance; a
 change of 1e-9 to the leading term of the same three functions is caught. The fourth changes
 the upper triangle of a matrix whose Cholesky factor NumPy computes from the lower triangle.
+Of 27 such changes to the model functions, the tests catch 22. Four of the five they miss scale
+a prior variance or a term of a log density by 1 + 1e-9, which moves the draws less than the
+tolerance; changes of 1e-6 to 1e-4 to the same terms, or a flipped sign, are caught. The fifth
+widens the bracket of a root search, which then finds the same root.
 
 The 14 functions shared with the
 [Python bvar-toolkit](https://github.com/joshuaccchan/bvar-toolkit-python) keep its code, as
@@ -63,8 +79,11 @@ file pinned in `tests/fixtures`, apart from the docstring and the depth of its i
 | `ssm.inefficiency_factor` | `diag.inefficiency_factor` | 1 | |
 | `ssm.mcse` | `diag.mcse` | 1 | |
 | `ssm.geweke` | `diag.geweke` | 3 | |
-
-Not yet ported: the five `ssm.models` functions.
+| `ssm.models.uc` | | 6, replayed | joint distribution test; input errors |
+| `ssm.models.uc_forecast` | | 2, replayed | |
+| `ssm.models.sv` | | 5, replayed | joint distribution test; input errors |
+| `ssm.models.sv_forecast` | | 3, replayed | |
+| `ssm.models.tvp_midas` | | 7, replayed | joint distribution test |
 
 ## Departures from MATLAB
 
@@ -92,3 +111,19 @@ Not yet ported: the five `ssm.models` functions.
 
 A Python guide draws its own NumPy random numbers, so its page carries the numbers of its Python
 run.
+
+## Tutorials
+
+The helpers of each tutorial, its samplers and forecasts among them, are checked against their
+MATLAB twins on the cases in `tests/fixtures/<tutorial>.mat`, and those that draw run on the
+replay stream. There are 35 tests in `tests/test_uc_specification.py`, 23 in
+`tests/test_midas_nowcast.py` and 25 in `tests/test_sv_volatility.py`. They agree within
+6.8e-13 of the largest entry, and numbers that need no random draws, such as the counts of
+observations and the release dates of the data, equal MATLAB's. Each of 44 changes to one
+constant of the tutorial code is caught by at least one test. A build draws its own NumPy
+random numbers, so its page carries the numbers of its Python run, which differ from MATLAB's
+by Monte Carlo error.
+
+`tools/joint_test_tutorials.py` runs the joint distribution test on the samplers that the
+tutorials define beside `ssm.models`, with 300,000 sweeps on 20 periods. The AR benchmarks
+`ar_model` and `ar_nowcast` give |z| below 1.6 for every function.

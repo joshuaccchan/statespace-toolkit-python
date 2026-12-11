@@ -1,5 +1,6 @@
 # Runs the tests, which compare every ported function with test cases exported from the
-# MATLAB toolkit, and the guide.py script of every how-to guide.
+# MATLAB toolkit, the your_data.py script of every tutorial on its shipped settings, and the
+# guide.py script of every how-to guide.
 name: tests
 
 on:
@@ -23,6 +24,15 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: python -m pip install -e ".[dev]"
       - run: python -m pytest -q
+      - name: Run the your_data.py script of every tutorial
+        shell: bash
+        env:
+          MPLBACKEND: Agg
+        run: |
+          for f in tutorials/*/your_data.py; do
+            echo "---- $f"
+            python "$f"
+          done
       - name: Run the guide.py script of every guide
         shell: bash
         env:

@@ -6,7 +6,7 @@ ssm.simulate_states here. Positions count from 0, and every function that draws 
 takes an rng argument (None, an integer seed, a numpy.random.Generator or a Stream).
 """
 
-__version__ = '0.1.0.dev0'
+__version__ = '1.0.0'
 
 from ._rng import Replay, Stream
 from ._struct import Struct
@@ -37,9 +37,10 @@ from ._specvar0 import specvar0
 from ._surform import surform
 from ._sv_params import sv_params
 from ._tnormrnd import tnormrnd
+from . import models
 
 __all__ = ['BandChol', 'Replay', 'Stream', 'Struct', 'armh', 'arma_params', 'diffmat', 'geweke',
            'inefficiency_factor', 'intlike', 'intlike_sv', 'intlike_sv_t', 'ksc_ar1_mean',
            'ksc_rw_diffuse', 'ksc_rw_h0', 'ksc_rw_noncentered', 'lagpolymat', 'ma_params',
            'mcse', 'midas_basis', 'mode_newton', 'nu_studentt', 'restrict', 'select_obs',
-           'shaded_band', 'simulate_states', 'specvar0', 'surform', 'sv_params', 'tnormrnd']
+           'shaded_band', 'simulate_states', 'specvar0', 'surform', 'sv_params', 'tnormrnd', 'models']
